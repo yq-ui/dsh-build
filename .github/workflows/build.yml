@@ -3,8 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Branch of yq-ui/dsh-Go"
+        description: "Branch of the source repo"
         default: root-dev
+      source_repo:
+        description: "owner/repo to build (default yq-ui/dsh-Go)"
+        default: yq-ui/dsh-Go
       runtime:
         description: "Build the bundled runtime (false = UI-only fast build)"
         type: boolean
@@ -18,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: yq-ui/dsh-Go
+          repository: ${{ inputs.source_repo || 'yq-ui/dsh-Go' }}
           ref: ${{ inputs.source_ref }}
       - name: pin debug keystore
         run: |
@@ -39,7 +42,12 @@ jobs:
           test -s app/assets/builtin/builtin.zip
           ls -l app/assets/builtin/builtin.zip
       - name: build reverse toolchain add-on
-        run: bash ci/build-addon.sh app/assets/builtin/re-toolchain-addon.zip /tmp/re-addon  # script lives in the checked-out fork
+        run: |
+          if [ -f ci/build-addon.sh ]; then
+            bash ci/build-addon.sh app/assets/builtin/re-toolchain-addon.zip /tmp/re-addon
+          else
+            echo "ci/build-addon.sh absent on this ref; skipping add-on"
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -133,25 +141,9 @@ jobs:
       - name: pub get
         working-directory: app
         run: flutter pub get
-      - name: record missing patch pins then build bundled runtime (arm64)
+      - name: build bundled runtime (arm64)
         if: ${{ inputs.runtime }}
-        run: |
-          set -uo pipefail
-          # 先在一次性前缀里录制缺失的 pin（build-runtime.sh 自己会做同样的事，这里只补 pin 表）
-          P=runtime/patches
-          W=$(mktemp -d); PFX="$W/pfx"
-          mkdir -p "$PFX"
-          ( cd "$PFX" && npm install --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.1 >/dev/null 2>&1 )
-          python3 -I runtime/lib/rtbuild.py patch-dsh --prefix "$PFX" --dsh-version 0.3.0-rc.1 --target android --patches "$P" --record 2>&1 | tail -8
-          rm -rf "$W"
-          if ! git diff --quiet -- runtime/patches/pins.json; then
-            git config user.email "ci@local"; git config user.name "ci"
-            git add runtime/patches/pins.json
-            git commit -m "chore(runtime): record 0.3.0-rc.1 pins for android target [ci]"
-            git push origin HEAD:${{ inputs.source_ref }}
-            echo "pins pushed back to ${{ inputs.source_ref }}"
-          fi
-          bash runtime/build-runtime.sh arm64-v8a
+        run: bash runtime/build-runtime.sh arm64-v8a
       - name: build side debug arm64
         working-directory: app
         env:
