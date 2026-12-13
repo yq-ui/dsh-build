@@ -133,9 +133,25 @@ jobs:
       - name: pub get
         working-directory: app
         run: flutter pub get
-      - name: build bundled runtime (arm64)
+      - name: record missing patch pins then build bundled runtime (arm64)
         if: ${{ inputs.runtime }}
-        run: bash runtime/build-runtime.sh arm64-v8a
+        run: |
+          set -uo pipefail
+          # 先在一次性前缀里录制缺失的 pin（build-runtime.sh 自己会做同样的事，这里只补 pin 表）
+          P=runtime/patches
+          W=$(mktemp -d); PFX="$W/pfx"
+          mkdir -p "$PFX"
+          ( cd "$PFX" && npm install --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.1 >/dev/null 2>&1 )
+          python3 -I runtime/lib/rtbuild.py patch-dsh --prefix "$PFX" --dsh-version 0.3.0-rc.1 --target android --patches "$P" --record 2>&1 | tail -8
+          rm -rf "$W"
+          if ! git diff --quiet -- runtime/patches/pins.json; then
+            git config user.email "ci@local"; git config user.name "ci"
+            git add runtime/patches/pins.json
+            git commit -m "chore(runtime): record 0.3.0-rc.1 pins for android target [ci]"
+            git push origin HEAD:${{ inputs.source_ref }}
+            echo "pins pushed back to ${{ inputs.source_ref }}"
+          fi
+          bash runtime/build-runtime.sh arm64-v8a
       - name: build side debug arm64
         working-directory: app
         env:
